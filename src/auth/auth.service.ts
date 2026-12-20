@@ -131,7 +131,7 @@ export class AuthService {
       tokenHash: sha256(token),
       expiresAt: new Date(Date.now() + RESET_TTL_MS),
     });
-    const base = (process.env.APP_URL ?? 'http://localhost:3000').replace(
+    const base = (process.env.APP_URL ?? 'https://control.bongomaker.com').replace(
       /\/+$/,
       '',
     );
