@@ -39,6 +39,19 @@ Register in the panel, then promote that account once (afterwards use **Admin â†
 UPDATE users SET "platformRole" = 'super_admin' WHERE email = 'you@example.com';
 ```
 
+## Forgot password
+
+`POST /auth/forgot-password {email}` always answers 204 (it never reveals whether the email has
+an account) and, when it does, mails a one-time link valid for 1 hour (at most one mail a minute
+per account). `POST /auth/reset-password {token, password}` sets the new password, voids every
+outstanding link and signs the account out everywhere (all refresh tokens revoked; an access
+token already issued lives out its 15 minutes). Only the SHA-256 of a link token is stored.
+
+Mail is plain SMTP, set in `.env`: `APP_URL` (the panel's public address, used in the link),
+`SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM`. With `SMTP_HOST`
+empty nothing is sent; outside production the mail text (with the link) is printed in the
+server log so the flow can be tried locally.
+
 ## Provision a device
 
 Panel: **Platform â†’ Provisioning** (super_admin). Or from the CLI:
@@ -49,6 +62,21 @@ npm run build && npm run device:create -- fanled BM_FANLED_0001
 
 Prints the **device secret** (flash into firmware; MQTT username = hardware id) and the
 **claim code** (label, single use). Only hashes are stored. Releasing a device returns a new code.
+
+### Factory tool flow (super_admin only)
+
+For a tool that flashes boards, so a failed flash never leaves a claimable device behind:
+
+1. `POST /admin/provisioning {typeKey, hardwareId?}` creates the device, picking the next free
+   ID when `hardwareId` is left out. Returns the secret and claim code once. The device
+   cannot be claimed yet (`provisionedAt` is null).
+2. Flash it and read the identity back from the board.
+3. `POST /admin/provisioning/:id/confirm {firmwareVersion}` marks it provisioned (safe to
+   repeat). Now it can be claimed.
+   Or, if flashing failed: `DELETE /admin/provisioning/:id`. Refused once confirmed or claimed.
+
+`provisionedBy` records which staff user created each device. Devices made with
+`POST /admin/devices` or `npm run device:create` count as provisioned right away.
 
 ## MQTT
 

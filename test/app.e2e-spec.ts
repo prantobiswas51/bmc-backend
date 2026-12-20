@@ -5,6 +5,7 @@ import request from 'supertest';
 import { DataSource } from 'typeorm';
 import { AppModule } from '../src/app.module.js';
 import { configureApp } from '../src/app.setup.js';
+import { MailerService } from '../src/auth/mailer.service.js';
 import { hashSecret } from '../src/common/secrets.js';
 import { dataSourceOptions } from '../src/data-source.js';
 import { Device } from '../src/devices/device.entity.js';
@@ -166,6 +167,106 @@ describe('BongoMaker Control API v1 (e2e)', () => {
         .post('/api/v1/auth/refresh')
         .send({ refreshToken: tokens.member.refresh })
         .expect(401);
+    });
+  });
+
+  describe('forgot password', () => {
+    it('mails a one-time link, sets the new password and signs every session out', async () => {
+      const mailer = app.get(MailerService);
+      const sent: Array<{ to: string; text: string }> = [];
+      vi.spyOn(mailer, 'send').mockImplementation(
+        async (to, _subject, text) => {
+          sent.push({ to, text });
+        },
+      );
+      const linkToken = () =>
+        /token=([\w-]+)/.exec(sent[sent.length - 1].text)![1];
+      const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
+      const db = app.get(DataSource);
+
+      const registered = await http
+        .post('/api/v1/auth/register')
+        .send({
+          name: 'Forgetful',
+          email: 'forget@example.com',
+          password: 'oldpassword',
+        })
+        .expect(201);
+
+      // Same answer for an unknown address, and nothing is sent.
+      await http
+        .post('/api/v1/auth/forgot-password')
+        .send({ email: 'nobody@example.com' })
+        .expect(204);
+      await settle();
+      expect(sent).toHaveLength(0);
+
+      await http
+        .post('/api/v1/auth/forgot-password')
+        .send({ email: 'FORGET@example.com' })
+        .expect(204);
+      await settle();
+      expect(sent).toHaveLength(1);
+      expect(sent[0].to).toBe('forget@example.com');
+
+      // A second request within a minute sends nothing new.
+      await http
+        .post('/api/v1/auth/forgot-password')
+        .send({ email: 'forget@example.com' })
+        .expect(204);
+      await settle();
+      expect(sent).toHaveLength(1);
+
+      const token = linkToken();
+      await http
+        .post('/api/v1/auth/reset-password')
+        .send({ token: 'wrong', password: 'newpassword1' })
+        .expect(400);
+      await http
+        .post('/api/v1/auth/reset-password')
+        .send({ token, password: 'short' })
+        .expect(400);
+      await http
+        .post('/api/v1/auth/reset-password')
+        .send({ token, password: 'newpassword1' })
+        .expect(204);
+
+      await http
+        .post('/api/v1/auth/login')
+        .send({ email: 'forget@example.com', password: 'oldpassword' })
+        .expect(401);
+      await http
+        .post('/api/v1/auth/login')
+        .send({ email: 'forget@example.com', password: 'newpassword1' })
+        .expect(200);
+      await http
+        .post('/api/v1/auth/refresh')
+        .send({ refreshToken: registered.body.refreshToken })
+        .expect(401);
+
+      // The link works once.
+      await http
+        .post('/api/v1/auth/reset-password')
+        .send({ token, password: 'another-password' })
+        .expect(400);
+
+      // An expired link is refused.
+      await db.query(
+        `UPDATE "password_reset_tokens" SET "createdAt" = now() - interval '2 minutes'`,
+      );
+      await http
+        .post('/api/v1/auth/forgot-password')
+        .send({ email: 'forget@example.com' })
+        .expect(204);
+      await settle();
+      expect(sent).toHaveLength(2);
+      await db.query(
+        `UPDATE "password_reset_tokens" SET "expiresAt" = now() - interval '1 second' WHERE "usedAt" IS NULL`,
+      );
+      await http
+        .post('/api/v1/auth/reset-password')
+        .send({ token: linkToken(), password: 'another-password' })
+        .expect(400);
     });
   });
 
@@ -955,6 +1056,112 @@ describe('BongoMaker Control API v1 (e2e)', () => {
         .set(as('developer'))
         .send({ typeKey: 'fanled', hardwareId: 'BM_DEL_1' })
         .expect(201);
+    });
+
+    it('provisions through the factory tool: pending, confirm, discard (super_admin only)', async () => {
+      const start = (role: string, body: object = { typeKey: 'fanled' }) =>
+        http.post('/api/v1/admin/provisioning').set(as(role)).send(body);
+      for (const role of ['owner', 'developer']) {
+        await start(role).expect(403);
+      }
+      await start('super_admin', { typeKey: 'toaster' }).expect(400);
+
+      // The server picks the ID; the device exists but cannot be claimed yet.
+      const made = (await start('super_admin').expect(201)).body;
+      expect(made).toMatchObject({
+        hardwareId: expect.stringMatching(/^BM_FAN_\d{5}$/),
+        typeKey: 'fanled',
+        deviceSecret: expect.any(String),
+        claimCode: expect.stringMatching(/^.{4}-.{4}$/),
+      });
+      const claim = () =>
+        http.post(`/api/v1/orgs/${orgId}/devices/claim`).set(as('owner')).send({
+          hardwareId: made.hardwareId,
+          claimCode: made.claimCode,
+          name: 'Factory fan',
+        });
+      await claim().expect(400);
+      const listed = async () =>
+        (
+          await http
+            .get(`/api/v1/admin/devices?search=${made.hardwareId}`)
+            .set(as('super_admin'))
+            .expect(200)
+        ).body[0];
+      expect((await listed()).provisionedAt).toBeNull();
+
+      // Confirming needs super_admin and is safe to repeat; then it can be claimed.
+      for (const role of ['owner', 'developer']) {
+        await http
+          .post(`/api/v1/admin/provisioning/${made.id}/confirm`)
+          .set(as(role))
+          .send({ firmwareVersion: '0.5.0' })
+          .expect(403);
+      }
+      for (let i = 0; i < 2; i++) {
+        await http
+          .post(`/api/v1/admin/provisioning/${made.id}/confirm`)
+          .set(as('super_admin'))
+          .send({ firmwareVersion: '0.5.0' })
+          .expect(204);
+      }
+      await http
+        .post(`/api/v1/admin/provisioning/${made.id}/confirm`)
+        .set(as('super_admin'))
+        .send({})
+        .expect(400);
+      expect(await listed()).toMatchObject({
+        provisionedAt: expect.any(String),
+        firmwareVersion: '0.5.0',
+      });
+      await claim().expect(201);
+
+      // A confirmed (here: claimed) device can no longer be discarded.
+      await http
+        .delete(`/api/v1/admin/provisioning/${made.id}`)
+        .set(as('super_admin'))
+        .expect(409);
+
+      // A failed flash is discarded, and its ID can be used again.
+      const failed = (await start('super_admin').expect(201)).body;
+      expect(failed.hardwareId).not.toBe(made.hardwareId);
+      for (const role of ['owner', 'developer']) {
+        await http
+          .delete(`/api/v1/admin/provisioning/${failed.id}`)
+          .set(as(role))
+          .expect(403);
+      }
+      await http
+        .delete(`/api/v1/admin/provisioning/${failed.id}`)
+        .set(as('super_admin'))
+        .expect(204);
+      await http
+        .delete(`/api/v1/admin/provisioning/${failed.id}`)
+        .set(as('super_admin'))
+        .expect(404);
+      await start('super_admin', {
+        typeKey: 'fanled',
+        hardwareId: failed.hardwareId,
+      }).expect(201);
+      // An ID that is already taken is refused when given explicitly.
+      await start('super_admin', {
+        typeKey: 'fanled',
+        hardwareId: failed.hardwareId,
+      }).expect(409);
+
+      // Leave nothing behind for the tests that follow.
+      for (const hardwareId of [made.hardwareId, failed.hardwareId]) {
+        const row = (
+          await http
+            .get(`/api/v1/admin/devices?search=${hardwareId}`)
+            .set(as('super_admin'))
+            .expect(200)
+        ).body[0];
+        await http
+          .delete(`/api/v1/admin/devices/${row.id}`)
+          .set(as('super_admin'))
+          .expect(204);
+      }
     });
 
     it('suggests the next hardware ID per type prefix', async () => {

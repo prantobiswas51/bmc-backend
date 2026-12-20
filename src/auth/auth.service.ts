@@ -1,12 +1,14 @@
 import {
+  BadRequestException,
   ConflictException,
   Injectable,
+  Logger,
   NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { InjectRepository } from '@nestjs/typeorm';
-import { IsNull, Repository } from 'typeorm';
+import { IsNull, MoreThan, Repository } from 'typeorm';
 import {
   hashSecret,
   randomToken,
@@ -15,6 +17,8 @@ import {
 } from '../common/secrets.js';
 import { User } from '../users/user.entity.js';
 import { LoginDto, RegisterDto } from './auth.dto.js';
+import { MailerService } from './mailer.service.js';
+import { PasswordResetToken } from './password-reset-token.entity.js';
 import { RefreshToken } from './refresh-token.entity.js';
 
 export interface AuthTokens {
@@ -24,6 +28,8 @@ export interface AuthTokens {
 }
 
 const ROTATION_GRACE_MS = 10_000;
+const RESET_TTL_MS = 60 * 60 * 1000; // a reset link works for one hour
+const RESET_MIN_INTERVAL_MS = 60 * 1000; // at most one mail a minute per account
 const REFRESH_TTL_MS =
   Number(process.env.REFRESH_TOKEN_TTL_DAYS ?? 30) * 24 * 60 * 60 * 1000;
 
@@ -33,8 +39,13 @@ export class AuthService {
     @InjectRepository(User) private readonly users: Repository<User>,
     @InjectRepository(RefreshToken)
     private readonly refreshTokens: Repository<RefreshToken>,
+    @InjectRepository(PasswordResetToken)
+    private readonly resetTokens: Repository<PasswordResetToken>,
     private readonly jwt: JwtService,
+    private readonly mailer: MailerService,
   ) {}
+
+  private readonly logger = new Logger(AuthService.name);
 
   async register(dto: RegisterDto): Promise<AuthTokens> {
     if (await this.users.existsBy({ email: dto.email })) {
@@ -98,6 +109,70 @@ export class AuthService {
       { tokenHash: sha256(token), revokedAt: IsNull() },
       { revokedAt: new Date() },
     );
+  }
+
+  /**
+   * Sends a reset link when the email belongs to an account. Returns the same way either
+   * way (and before the mail goes out), so it cannot be used to find out who has one.
+   */
+  async requestPasswordReset(email: string): Promise<void> {
+    const user = await this.users.findOneBy({ email });
+    if (!user) return;
+    const recent = await this.resetTokens.existsBy({
+      userId: user.id,
+      usedAt: IsNull(),
+      createdAt: MoreThan(new Date(Date.now() - RESET_MIN_INTERVAL_MS)),
+    });
+    if (recent) return;
+
+    const token = randomToken();
+    await this.resetTokens.insert({
+      userId: user.id,
+      tokenHash: sha256(token),
+      expiresAt: new Date(Date.now() + RESET_TTL_MS),
+    });
+    const base = (process.env.APP_URL ?? 'http://localhost:3000').replace(
+      /\/+$/,
+      '',
+    );
+    const link = `${base}/reset-password?token=${token}`;
+    void this.mailer
+      .send(
+        user.email,
+        'Reset your BongoMaker password',
+        `Hi ${user.name},\n\nUse this link to choose a new password. It works once and expires in 1 hour:\n\n${link}\n\nIf you did not ask for this, ignore this email. Your password stays the same.`,
+      )
+      .catch((error: unknown) =>
+        this.logger.error(
+          `Reset mail to user ${user.id} failed: ${String(error)}`,
+        ),
+      );
+  }
+
+  /** Sets a new password from a link. Every session of that account is signed out. */
+  async resetPassword(token: string, password: string): Promise<void> {
+    const invalid = new BadRequestException('Invalid or expired reset link');
+    const stored = await this.resetTokens.findOneBy({
+      tokenHash: sha256(token),
+    });
+    if (!stored || stored.usedAt || stored.expiresAt < new Date()) {
+      throw invalid;
+    }
+    // Claim the link first, so two requests cannot both use it.
+    const claimed = await this.resetTokens.update(
+      { id: stored.id, usedAt: IsNull() },
+      { usedAt: new Date() },
+    );
+    if (!claimed.affected) throw invalid;
+
+    await this.users.update(stored.userId, {
+      passwordHash: await hashSecret(password),
+    });
+    await this.resetTokens.update(
+      { userId: stored.userId, usedAt: IsNull() },
+      { usedAt: new Date() },
+    );
+    await this.revokeAll(stored.userId);
   }
 
   async me(userId: string): Promise<User> {

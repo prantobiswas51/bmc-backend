@@ -1,5 +1,6 @@
 import './env.js';
 import { DataSource, DataSourceOptions } from 'typeorm';
+import { PasswordResetToken } from './auth/password-reset-token.entity.js';
 import { RefreshToken } from './auth/refresh-token.entity.js';
 import { Command } from './commands/command.entity.js';
 import { DeviceType } from './device-types/device-type.entity.js';
@@ -27,6 +28,7 @@ export const dataSourceOptions: DataSourceOptions = {
   entities: [
     User,
     RefreshToken,
+    PasswordResetToken,
     Organization,
     OrgMember,
     Location,

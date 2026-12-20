@@ -3,7 +3,13 @@ import { ApiTags } from '@nestjs/swagger';
 import { RateLimit } from '../common/rate-limit.js';
 import { User } from '../users/user.entity.js';
 import { Authenticated, UserId } from './auth.decorators.js';
-import { LoginDto, RefreshDto, RegisterDto } from './auth.dto.js';
+import {
+  ForgotPasswordDto,
+  LoginDto,
+  RefreshDto,
+  RegisterDto,
+  ResetPasswordDto,
+} from './auth.dto.js';
 import { AuthService, AuthTokens } from './auth.service.js';
 
 @ApiTags('auth')
@@ -36,6 +42,21 @@ export class AuthController {
   @HttpCode(204)
   logout(@Body() dto: RefreshDto): Promise<void> {
     return this.auth.logout(dto.refreshToken);
+  }
+
+  /** Always 204, whether or not the email has an account. */
+  @Post('auth/forgot-password')
+  @HttpCode(204)
+  @RateLimit(5, 60_000)
+  forgotPassword(@Body() dto: ForgotPasswordDto): Promise<void> {
+    return this.auth.requestPasswordReset(dto.email);
+  }
+
+  @Post('auth/reset-password')
+  @HttpCode(204)
+  @RateLimit(10, 60_000)
+  resetPassword(@Body() dto: ResetPasswordDto): Promise<void> {
+    return this.auth.resetPassword(dto.token, dto.password);
   }
 
   @Get('me')
