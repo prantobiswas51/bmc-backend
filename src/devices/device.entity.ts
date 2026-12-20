@@ -70,6 +70,17 @@ export class Device {
   @Column({ type: 'timestamptz', nullable: true })
   desiredAt: Date | null;
 
+  /**
+   * When the factory tool confirmed a good flash. Null = created for flashing but never
+   * confirmed: such a device cannot be claimed and can still be discarded.
+   */
+  @Column({ type: 'timestamptz', nullable: true })
+  provisionedAt: Date | null;
+
+  /** Staff user who provisioned it (audit trail). */
+  @Column({ type: 'uuid', nullable: true })
+  provisionedBy: string | null;
+
   @Column({ type: 'varchar', nullable: true })
   firmwareVersion: string | null;
 

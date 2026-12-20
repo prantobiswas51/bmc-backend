@@ -11,6 +11,7 @@ import {
   Query,
 } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
+import { UserId } from '../auth/auth.decorators.js';
 import { Platform } from '../auth/platform.guard.js';
 import type { ProvisionedDevice } from '../devices/provision.js';
 import {
@@ -22,10 +23,12 @@ import { MqttUsersService, MqttUserView } from '../mqtt/mqtt-users.service.js';
 import type { User } from '../users/user.entity.js';
 import {
   AdminDevicesQuery,
+  ConfirmProvisioningDto,
   NextHardwareIdQuery,
   ProvisionDeviceDto,
   SearchQuery,
   SetPlatformRoleDto,
+  StartProvisioningDto,
 } from './admin.dto.js';
 import { AdminDevice, AdminService, AdminUser } from './admin.service.js';
 
@@ -86,6 +89,37 @@ export class AdminController {
   @Platform('super_admin', 'developer')
   provision(@Body() dto: ProvisionDeviceDto): Promise<ProvisionedDevice> {
     return this.admin.provision(dto.typeKey, dto.hardwareId);
+  }
+
+  // --- Factory tool: create -> flash -> confirm (or discard) -------------------
+
+  /** Creates a device that cannot be claimed yet. The response holds the secret and claim code, once. */
+  @Post('provisioning')
+  @Platform('super_admin')
+  startProvisioning(
+    @Body() dto: StartProvisioningDto,
+    @UserId() userId: string,
+  ): Promise<ProvisionedDevice> {
+    return this.admin.startProvisioning(dto.typeKey, dto.hardwareId, userId);
+  }
+
+  /** The flash was read back from the board: the device may now be claimed. Safe to repeat. */
+  @Post('provisioning/:id/confirm')
+  @HttpCode(204)
+  @Platform('super_admin')
+  confirmProvisioning(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: ConfirmProvisioningDto,
+  ): Promise<void> {
+    return this.admin.confirmProvisioning(id, dto.firmwareVersion);
+  }
+
+  /** Removes a device whose flash failed. Refused once it was confirmed or claimed. */
+  @Delete('provisioning/:id')
+  @HttpCode(204)
+  @Platform('super_admin')
+  discardProvisioning(@Param('id', ParseUUIDPipe) id: string): Promise<void> {
+    return this.admin.discardProvisioning(id);
   }
 
   /** Deletes a device with its commands, telemetry and MQTT account. Claimed devices too. */

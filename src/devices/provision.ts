@@ -44,11 +44,19 @@ export async function nextHardwareId(
   return `${type.idPrefix}_${String(BigInt(last) + 1n).padStart(5, '0')}`;
 }
 
+export interface ProvisionOptions {
+  /** Leave `provisionedAt` empty until the factory tool confirms a good flash. */
+  pending?: boolean;
+  /** Staff user doing it, for the audit trail. */
+  by?: string;
+}
+
 /** Creates an unclaimed device and its MQTT account. Only hashes of the two secrets are stored. */
 export async function provisionDevice(
   dataSource: DataSource,
   typeKey: string,
   hardwareId: string,
+  options: ProvisionOptions = {},
 ): Promise<ProvisionedDevice> {
   if (!HARDWARE_ID.test(hardwareId)) {
     throw new BadRequestException(
@@ -80,6 +88,8 @@ export async function provisionDevice(
       hardwareId,
       typeKey,
       claimCodeHash,
+      provisionedAt: options.pending ? null : new Date(),
+      provisionedBy: options.by ?? null,
     });
     const deviceId = identifiers[0].id as string;
     await manager.insert(MqttUser, {

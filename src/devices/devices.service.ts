@@ -121,10 +121,12 @@ export class DevicesService {
     await this.orgs.requireRole(orgId, userId, 'owner');
     const device = await this.devices.findOne({
       where: { hardwareId: dto.hardwareId },
-      select: { id: true, claimCodeHash: true },
+      select: { id: true, claimCodeHash: true, provisionedAt: true },
     });
+    // A device the factory tool never confirmed gets the same answer as a wrong code.
     const valid =
-      !!device?.claimCodeHash &&
+      !!device?.provisionedAt &&
+      !!device.claimCodeHash &&
       (await verifySecret(
         normalizeClaimCode(dto.claimCode),
         device.claimCodeHash,
@@ -171,7 +173,9 @@ export class DevicesService {
     await this.mqtt.publish(
       hardwareId,
       'claim',
-      claimedAt ? { claimed: true, key: localKey(hardwareId, claimedAt) } : null,
+      claimedAt
+        ? { claimed: true, key: localKey(hardwareId, claimedAt) }
+        : null,
       true,
     );
   }

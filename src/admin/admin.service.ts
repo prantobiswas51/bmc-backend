@@ -1,10 +1,18 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
-import { DataSource, ILike, IsNull, Not, Repository } from 'typeorm';
+import {
+  DataSource,
+  ILike,
+  IsNull,
+  Not,
+  QueryFailedError,
+  Repository,
+} from 'typeorm';
 import { Device } from '../devices/device.entity.js';
 import { DevicesService, DeviceView } from '../devices/devices.service.js';
 import {
@@ -21,7 +29,17 @@ export type AdminUser = Pick<
   'id' | 'name' | 'email' | 'platformRole' | 'createdAt'
 > & { orgCount: number };
 
-export type AdminDevice = DeviceView & { orgName: string | null };
+export type AdminDevice = DeviceView & {
+  orgName: string | null;
+  /** Null while the factory tool has not confirmed the flash. */
+  provisionedAt: Date | null;
+};
+
+/** The next-ID pick lost a race with another operator (unique constraint). */
+const isIdTaken = (error: unknown) =>
+  error instanceof ConflictException ||
+  (error instanceof QueryFailedError &&
+    (error.driverError as { code?: string }).code === '23505');
 
 /** Escape LIKE wildcards in user input. */
 const like = (value: string) => `%${value.replace(/[\\%_]/g, '\\$&')}%`;
@@ -102,6 +120,7 @@ export class AdminService {
     return devices.map((device) => ({
       ...this.devicesService.view(device),
       orgName: device.org?.name ?? null,
+      provisionedAt: device.provisionedAt,
     }));
   }
 
@@ -115,6 +134,59 @@ export class AdminService {
 
   provision(typeKey: string, hardwareId: string): Promise<ProvisionedDevice> {
     return provisionDevice(this.dataSource, typeKey, hardwareId);
+  }
+
+  /**
+   * Factory tool, step 1: a device that cannot be claimed until `confirmProvisioning`.
+   * The hardware ID is picked here unless given.
+   */
+  async startProvisioning(
+    typeKey: string,
+    hardwareId: string | undefined,
+    userId: string,
+  ): Promise<ProvisionedDevice> {
+    const options = { pending: true, by: userId };
+    if (hardwareId) {
+      return provisionDevice(this.dataSource, typeKey, hardwareId, options);
+    }
+    for (let attempt = 1; ; attempt++) {
+      try {
+        const next = await nextHardwareId(this.dataSource, typeKey);
+        return await provisionDevice(this.dataSource, typeKey, next, options);
+      } catch (error) {
+        if (!isIdTaken(error) || attempt >= 5) throw error;
+      }
+    }
+  }
+
+  /** The tool read the identity back from the board: the device may now be claimed. */
+  async confirmProvisioning(
+    id: string,
+    firmwareVersion: string,
+  ): Promise<void> {
+    const device = await this.devices.findOneBy({ id });
+    if (!device) {
+      throw new NotFoundException('Device not found');
+    }
+    if (device.provisionedAt) return; // the tool may repeat the call after a lost reply
+    await this.devices.update(id, {
+      provisionedAt: new Date(),
+      firmwareVersion,
+    });
+  }
+
+  /** Removes a device whose flash failed. Never a confirmed or claimed one. */
+  async discardProvisioning(id: string): Promise<void> {
+    const device = await this.devices.findOneBy({ id });
+    if (!device) {
+      throw new NotFoundException('Device not found');
+    }
+    if (device.provisionedAt || device.orgId) {
+      throw new ConflictException(
+        'Only a device that was never confirmed can be discarded',
+      );
+    }
+    return this.devicesService.remove(id);
   }
 
   listOrganizations(): Promise<

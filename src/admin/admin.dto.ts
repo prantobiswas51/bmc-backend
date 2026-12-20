@@ -29,6 +29,29 @@ export class ProvisionDeviceDto {
   hardwareId: string;
 }
 
+export class StartProvisioningDto {
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(64)
+  typeKey: string;
+
+  /** Optional: the server picks the next free ID when left out. */
+  @IsOptional()
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(64)
+  hardwareId?: string;
+}
+
+export class ConfirmProvisioningDto {
+  /** The firmware version the tool flashed and read back. */
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(32)
+  firmwareVersion: string;
+}
+
 export class NextHardwareIdQuery {
   @IsString()
   @IsNotEmpty()
