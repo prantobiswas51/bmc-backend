@@ -4,6 +4,7 @@ import {
   IsNotEmpty,
   IsOptional,
   IsString,
+  Matches,
   MaxLength,
   ValidateIf,
 } from 'class-validator';
@@ -50,6 +51,11 @@ export class ConfirmProvisioningDto {
   @IsNotEmpty()
   @MaxLength(32)
   firmwareVersion: string;
+
+  /** The WPA2 password written to this board, when its firmware supports one of its own. */
+  @IsOptional()
+  @Matches(/^[\x21-\x7e]{8,63}$/)
+  hotspotPassword?: string;
 }
 
 export class NextHardwareIdQuery {

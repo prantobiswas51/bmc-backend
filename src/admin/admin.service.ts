@@ -169,6 +169,7 @@ export class AdminService {
   async confirmProvisioning(
     id: string,
     firmwareVersion: string,
+    hotspotPassword?: string,
   ): Promise<void> {
     const device = await this.devices.findOneBy({ id });
     if (!device) {
@@ -178,6 +179,9 @@ export class AdminService {
     await this.devices.update(id, {
       provisionedAt: new Date(),
       firmwareVersion,
+      hotspotPasswordEnc: hotspotPassword
+        ? encryptText(hotspotPassword)
+        : null,
     });
   }
 
@@ -207,10 +211,16 @@ export class AdminService {
     hardwareId: string;
     deviceSecret: string | null;
     claimCode: string | null;
+    hotspotPassword: string | null;
   }> {
     const device = await this.devices.findOne({
       where: { id },
-      select: { id: true, hardwareId: true, claimCodeEnc: true },
+      select: {
+        id: true,
+        hardwareId: true,
+        claimCodeEnc: true,
+        hotspotPasswordEnc: true,
+      },
     });
     if (!device) {
       throw new NotFoundException('Device not found');
@@ -228,6 +238,9 @@ export class AdminService {
         ? decryptText(account.passwordEnc)
         : null,
       claimCode: device.claimCodeEnc ? decryptText(device.claimCodeEnc) : null,
+      hotspotPassword: device.hotspotPasswordEnc
+        ? decryptText(device.hotspotPasswordEnc)
+        : null,
     };
   }
 

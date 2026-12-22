@@ -65,6 +65,15 @@ export class DevicesController {
     return this.devices.getLocalKey(id, userId);
   }
 
+  /** Member+: this unit's Wi-Fi hotspot password, in case the label is lost. */
+  @Get('devices/:id/hotspot-password')
+  hotspotPassword(
+    @UserId() userId: string,
+    @Id() id: string,
+  ): Promise<{ password: string | null }> {
+    return this.devices.getHotspotPassword(id, userId);
+  }
+
   /** Owner: rename or move to another location. */
   @Patch('devices/:id')
   update(

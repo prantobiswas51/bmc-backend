@@ -111,7 +111,11 @@ export class AdminController {
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: ConfirmProvisioningDto,
   ): Promise<void> {
-    return this.admin.confirmProvisioning(id, dto.firmwareVersion);
+    return this.admin.confirmProvisioning(
+      id,
+      dto.firmwareVersion,
+      dto.hotspotPassword,
+    );
   }
 
   /** Removes a device whose flash failed. Refused once it was confirmed or claimed. */

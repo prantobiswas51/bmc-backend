@@ -58,6 +58,10 @@ export class Device {
   @Column({ type: 'varchar', nullable: true, select: false })
   claimCodeEnc: string | null;
 
+  /** This unit's own Wi-Fi hotspot password, encrypted. Null for boards without one. */
+  @Column({ type: 'varchar', nullable: true, select: false })
+  hotspotPasswordEnc: string | null;
+
   /** What users want. Validated against the type's stateSchema. */
   @Column({ type: 'jsonb', default: {} })
   desiredState: DeviceState;

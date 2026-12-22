@@ -23,6 +23,7 @@ import type { OrgRole } from '../orgs/org.entities.js';
 import { OrgsService } from '../orgs/orgs.service.js';
 import { RealtimeGateway } from '../realtime/realtime.gateway.js';
 import { Device, type DeviceState } from './device.entity.js';
+import { decryptText } from '../common/crypto.js';
 import { localKey } from './local-key.js';
 import {
   ClaimDeviceDto,
@@ -168,6 +169,23 @@ export class DevicesService {
       throw new NotFoundException('Device not found');
     }
     return { key: localKey(device.hardwareId, device.claimedAt) };
+  }
+
+  /** Null when the board was set up without one (older firmware, or not by the factory tool). */
+  async getHotspotPassword(
+    id: string,
+    userId: string,
+  ): Promise<{ password: string | null }> {
+    await this.access(id, userId, 'member');
+    const device = await this.devices.findOne({
+      where: { id },
+      select: { id: true, hotspotPasswordEnc: true },
+    });
+    return {
+      password: device?.hotspotPasswordEnc
+        ? decryptText(device.hotspotPasswordEnc)
+        : null,
+    };
   }
 
   /** Retained, so the device receives it whenever it connects. No `claimedAt` clears it. */
