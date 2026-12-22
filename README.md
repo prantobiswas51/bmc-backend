@@ -48,7 +48,7 @@ outstanding link and signs the account out everywhere (all refresh tokens revoke
 token already issued lives out its 15 minutes). Only the SHA-256 of a link token is stored.
 
 Mail is plain SMTP, set in `.env`: `APP_URL` (the panel's public address, used in the link),
-`SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM`. With `SMTP_HOST`
+`SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM` (address), `APP_NAME` (sender name and subject, default BongoMaker). With `SMTP_HOST`
 empty nothing is sent; outside production the mail text (with the link) is printed in the
 server log so the flow can be tried locally.
 
@@ -74,6 +74,19 @@ For a tool that flashes boards, so a failed flash never leaves a claimable devic
 3. `POST /admin/provisioning/:id/confirm {firmwareVersion}` marks it provisioned (safe to
    repeat). Now it can be claimed.
    Or, if flashing failed: `DELETE /admin/provisioning/:id`. Refused once confirmed or claimed.
+
+### Reading secrets back (super_admin only)
+
+The device secret and claim code are also kept **encrypted** (AES-256-GCM, key derived from
+`SECRETS_KEY`, or from `JWT_SECRET` when unset) so a super admin can read them again on
+**Platform → Provisioning → Secrets**. Changing that key makes stored values unreadable, so
+keep it fixed. Every view, claim-code reset and secret rotation is logged (`AUDIT ...`) with
+the staff user's id.
+
+- `GET /admin/devices/:id/secrets` returns `{hardwareId, deviceSecret, claimCode}`; a value is
+  `null` when not kept (devices made before this existed; a claim code is dropped once claimed).
+- `POST /admin/devices/:id/claim-code` makes a new label code (unclaimed devices only).
+- `POST /admin/devices/:id/secret` makes a new device secret. The board must be re-flashed with it.
 
 `provisionedBy` records which staff user created each device. Devices made with
 `POST /admin/devices` or `npm run device:create` count as provisioned right away.

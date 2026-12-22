@@ -54,6 +54,10 @@ export class Device {
   @Column({ type: 'varchar', nullable: true, select: false })
   claimCodeHash: string | null;
 
+  /** The same code, encrypted, so a super admin can read it until it is claimed. */
+  @Column({ type: 'varchar', nullable: true, select: false })
+  claimCodeEnc: string | null;
+
   /** What users want. Validated against the type's stateSchema. */
   @Column({ type: 'jsonb', default: {} })
   desiredState: DeviceState;

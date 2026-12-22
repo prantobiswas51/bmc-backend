@@ -17,7 +17,7 @@ import {
 } from '../common/secrets.js';
 import { User } from '../users/user.entity.js';
 import { LoginDto, RegisterDto } from './auth.dto.js';
-import { MailerService } from './mailer.service.js';
+import { appName, MailerService } from './mailer.service.js';
 import { PasswordResetToken } from './password-reset-token.entity.js';
 import { RefreshToken } from './refresh-token.entity.js';
 
@@ -118,6 +118,12 @@ export class AuthService {
   async requestPasswordReset(email: string): Promise<void> {
     const user = await this.users.findOneBy({ email });
     if (!user) return;
+    // The panel address comes only from the environment; without it no link can be built.
+    const base = process.env.APP_URL?.replace(/\/+$/, '');
+    if (!base) {
+      this.logger.error('APP_URL is not set, so no password reset mail was sent');
+      return;
+    }
     const recent = await this.resetTokens.existsBy({
       userId: user.id,
       usedAt: IsNull(),
@@ -131,15 +137,11 @@ export class AuthService {
       tokenHash: sha256(token),
       expiresAt: new Date(Date.now() + RESET_TTL_MS),
     });
-    const base = (process.env.APP_URL ?? 'https://control.bongomaker.com').replace(
-      /\/+$/,
-      '',
-    );
     const link = `${base}/reset-password?token=${token}`;
     void this.mailer
       .send(
         user.email,
-        'Reset your BongoMaker password',
+        `Reset your ${appName()} password`,
         `Hi ${user.name},\n\nUse this link to choose a new password. It works once and expires in 1 hour:\n\n${link}\n\nIf you did not ask for this, ignore this email. Your password stays the same.`,
       )
       .catch((error: unknown) =>

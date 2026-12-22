@@ -10,6 +10,7 @@ import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { isDeepStrictEqual } from 'node:util';
 import { DataSource, Repository } from 'typeorm';
 import { mergePatch, parseJsonObject } from '../common/merge-patch.js';
+import { encryptText } from '../common/crypto.js';
 import {
   claimCode,
   hashSecret,
@@ -145,6 +146,7 @@ export class DevicesService {
         locationId: dto.locationId ?? null,
         name: dto.name,
         claimCodeHash: null,
+        claimCodeEnc: null,
         claimedAt,
       },
     );
@@ -225,6 +227,7 @@ export class DevicesService {
       locationId: null,
       name: null,
       claimCodeHash: await hashSecret(code),
+      claimCodeEnc: encryptText(code),
       claimedAt: null,
       desiredState: {},
       reportedState: {},

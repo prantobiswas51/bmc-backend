@@ -37,6 +37,10 @@ export class MqttUser {
   @Column({ select: false })
   passwordHash: string;
 
+  /** Devices only: the secret, encrypted, for super admins. Null for older devices and clients. */
+  @Column({ type: 'varchar', nullable: true, select: false })
+  passwordEnc: string | null;
+
   @Column({ type: 'varchar' })
   kind: MqttUserKind;
 

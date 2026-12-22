@@ -122,6 +122,36 @@ export class AdminController {
     return this.admin.discardProvisioning(id);
   }
 
+  /** Super admin only: the device secret and claim code, decrypted. Each view is logged. */
+  @Get('devices/:id/secrets')
+  @Platform('super_admin')
+  deviceSecrets(
+    @Param('id', ParseUUIDPipe) id: string,
+    @UserId() actorId: string,
+  ) {
+    return this.admin.deviceSecrets(id, actorId);
+  }
+
+  @Post('devices/:id/claim-code')
+  @HttpCode(200)
+  @Platform('super_admin')
+  resetClaimCode(
+    @Param('id', ParseUUIDPipe) id: string,
+    @UserId() actorId: string,
+  ) {
+    return this.admin.resetClaimCode(id, actorId);
+  }
+
+  @Post('devices/:id/secret')
+  @HttpCode(200)
+  @Platform('super_admin')
+  rotateDeviceSecret(
+    @Param('id', ParseUUIDPipe) id: string,
+    @UserId() actorId: string,
+  ) {
+    return this.admin.rotateDeviceSecret(id, actorId);
+  }
+
   /** Deletes a device with its commands, telemetry and MQTT account. Claimed devices too. */
   @Delete('devices/:id')
   @HttpCode(204)

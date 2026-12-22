@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
+import { encryptText } from '../common/crypto.js';
 import { hashSecret, randomToken } from '../common/secrets.js';
 import { brokerAdapter } from './brokers/index.js';
 import { DEVICE_ACL, MqttAuthService } from './mqtt-auth.service.js';
@@ -125,9 +126,12 @@ export class MqttUsersService {
 
   /** New password, returned once. For a device this is its new device secret (reflash firmware). */
   async resetPassword(id: string): Promise<{ password: string }> {
-    await this.find(id);
+    const user = await this.find(id);
     const password = randomToken(24);
-    await this.users.update(id, { passwordHash: await hashSecret(password) });
+    await this.users.update(id, {
+      passwordHash: await hashSecret(password),
+      passwordEnc: user.kind === 'device' ? encryptText(password) : null,
+    });
     return { password };
   }
 

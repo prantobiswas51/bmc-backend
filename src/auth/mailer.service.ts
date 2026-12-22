@@ -1,6 +1,17 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { createTransport, type Transporter } from 'nodemailer';
 
+/** The product name shown in mail (sender and wording). */
+export const appName = () => process.env.APP_NAME?.trim() || 'BongoMaker';
+
+/** MAIL_FROM supplies the address; APP_NAME, when set, is the sender's name. */
+export function mailFrom(): string | { name: string; address: string } {
+  const from = process.env.MAIL_FROM ?? 'no-reply@bongomaker.com';
+  const address = /<([^>]+)>/.exec(from)?.[1] ?? from.trim();
+  if (process.env.APP_NAME?.trim()) return { name: appName(), address };
+  return from.includes('<') ? from : { name: appName(), address };
+}
+
 /**
  * Plain SMTP (any provider). Without SMTP_HOST nothing is sent: outside production the
  * message is logged so the flow can be tried locally; in production only a warning is
@@ -37,7 +48,7 @@ export class MailerService {
       return;
     }
     await smtp.sendMail({
-      from: process.env.MAIL_FROM ?? 'BongoMaker <no-reply@bongomaker.com>',
+      from: mailFrom(),
       to,
       subject,
       text,

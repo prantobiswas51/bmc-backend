@@ -1,5 +1,6 @@
 import { BadRequestException, ConflictException } from '@nestjs/common';
 import type { DataSource } from 'typeorm';
+import { encryptText } from '../common/crypto.js';
 import { claimCode, hashSecret, randomToken } from '../common/secrets.js';
 import { DeviceType } from '../device-types/device-type.entity.js';
 import { MqttUser } from '../mqtt/mqtt-user.entity.js';
@@ -51,7 +52,7 @@ export interface ProvisionOptions {
   by?: string;
 }
 
-/** Creates an unclaimed device and its MQTT account. Only hashes of the two secrets are stored. */
+/** Creates an unclaimed device and its MQTT account. Hashes of the two secrets are stored, plus encrypted copies for super admins. */
 export async function provisionDevice(
   dataSource: DataSource,
   typeKey: string,
@@ -88,6 +89,7 @@ export async function provisionDevice(
       hardwareId,
       typeKey,
       claimCodeHash,
+      claimCodeEnc: encryptText(code),
       provisionedAt: options.pending ? null : new Date(),
       provisionedBy: options.by ?? null,
     });
@@ -95,6 +97,7 @@ export async function provisionDevice(
     await manager.insert(MqttUser, {
       username: hardwareId,
       passwordHash: secretHash,
+      passwordEnc: encryptText(deviceSecret),
       kind: 'device',
       deviceId,
     });

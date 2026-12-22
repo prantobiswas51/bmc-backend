@@ -172,6 +172,7 @@ describe('BongoMaker Control API v1 (e2e)', () => {
 
   describe('forgot password', () => {
     it('mails a one-time link, sets the new password and signs every session out', async () => {
+      process.env.APP_URL = 'https://panel.test';
       const mailer = app.get(MailerService);
       const sent: Array<{ to: string; text: string }> = [];
       vi.spyOn(mailer, 'send').mockImplementation(
@@ -1162,6 +1163,83 @@ describe('BongoMaker Control API v1 (e2e)', () => {
           .set(as('super_admin'))
           .expect(204);
       }
+    });
+
+    it('lets a super admin read secrets, reset the claim code and rotate the device secret', async () => {
+      const made = (
+        await http
+          .post('/api/v1/admin/devices')
+          .set(as('super_admin'))
+          .send({ typeKey: 'fanled' })
+          .expect(201)
+      ).body;
+      for (const role of ['owner', 'developer']) {
+        await http
+          .get(`/api/v1/admin/devices/${made.id}/secrets`)
+          .set(as(role))
+          .expect(403);
+        await http
+          .post(`/api/v1/admin/devices/${made.id}/claim-code`)
+          .set(as(role))
+          .expect(403);
+        await http
+          .post(`/api/v1/admin/devices/${made.id}/secret`)
+          .set(as(role))
+          .expect(403);
+      }
+
+      // What was shown at creation can be read again.
+      const read = async () =>
+        (
+          await http
+            .get(`/api/v1/admin/devices/${made.id}/secrets`)
+            .set(as('super_admin'))
+            .expect(200)
+        ).body;
+      expect(await read()).toEqual({
+        hardwareId: made.hardwareId,
+        deviceSecret: made.deviceSecret,
+        claimCode: made.claimCode,
+      });
+
+      // A reset code replaces the old one, which no longer claims.
+      const reset = (
+        await http
+          .post(`/api/v1/admin/devices/${made.id}/claim-code`)
+          .set(as('super_admin'))
+          .expect(200)
+      ).body;
+      expect(reset.claimCode).not.toBe(made.claimCode);
+      expect((await read()).claimCode).toBe(reset.claimCode);
+      const claim = (claimCode: string) =>
+        http.post(`/api/v1/orgs/${orgId}/devices/claim`).set(as('owner')).send({
+          hardwareId: made.hardwareId,
+          claimCode,
+          name: 'Reset fan',
+        });
+      await claim(made.claimCode).expect(400);
+
+      // A rotated secret is the one the broker accepts from now on.
+      const rotated = (
+        await http
+          .post(`/api/v1/admin/devices/${made.id}/secret`)
+          .set(as('super_admin'))
+          .expect(200)
+      ).body;
+      expect(rotated.deviceSecret).not.toBe(made.deviceSecret);
+      expect((await read()).deviceSecret).toBe(rotated.deviceSecret);
+
+      // Once claimed the code is gone and cannot be reset.
+      await claim(reset.claimCode).expect(201);
+      expect((await read()).claimCode).toBeNull();
+      await http
+        .post(`/api/v1/admin/devices/${made.id}/claim-code`)
+        .set(as('super_admin'))
+        .expect(409);
+      await http
+        .delete(`/api/v1/admin/devices/${made.id}`)
+        .set(as('super_admin'))
+        .expect(204);
     });
 
     it('suggests the next hardware ID per type prefix', async () => {

@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
@@ -13,7 +14,10 @@ import {
   QueryFailedError,
   Repository,
 } from 'typeorm';
+import { decryptText, encryptText } from '../common/crypto.js';
+import { claimCode, hashSecret, randomToken } from '../common/secrets.js';
 import { Device } from '../devices/device.entity.js';
+import { MqttUser } from '../mqtt/mqtt-user.entity.js';
 import { DevicesService, DeviceView } from '../devices/devices.service.js';
 import {
   nextHardwareId,
@@ -46,6 +50,8 @@ const like = (value: string) => `%${value.replace(/[\\%_]/g, '\\$&')}%`;
 
 @Injectable()
 export class AdminService {
+  private readonly logger = new Logger(AdminService.name);
+
   constructor(
     @InjectRepository(User) private readonly users: Repository<User>,
     @InjectRepository(Device) private readonly devices: Repository<Device>,
@@ -187,6 +193,93 @@ export class AdminService {
       );
     }
     return this.devicesService.remove(id);
+  }
+
+  /**
+   * What a super admin may read about a device. A value is null when it is not kept:
+   * devices made before secrets were stored encrypted, or a claim code already used.
+   * Every view is logged with who looked.
+   */
+  async deviceSecrets(
+    id: string,
+    actorId: string,
+  ): Promise<{
+    hardwareId: string;
+    deviceSecret: string | null;
+    claimCode: string | null;
+  }> {
+    const device = await this.devices.findOne({
+      where: { id },
+      select: { id: true, hardwareId: true, claimCodeEnc: true },
+    });
+    if (!device) {
+      throw new NotFoundException('Device not found');
+    }
+    const account = await this.dataSource.getRepository(MqttUser).findOne({
+      where: { deviceId: id },
+      select: { id: true, passwordEnc: true },
+    });
+    this.logger.warn(
+      `AUDIT super_admin ${actorId} viewed the secrets of ${device.hardwareId}`,
+    );
+    return {
+      hardwareId: device.hardwareId,
+      deviceSecret: account?.passwordEnc
+        ? decryptText(account.passwordEnc)
+        : null,
+      claimCode: device.claimCodeEnc ? decryptText(device.claimCodeEnc) : null,
+    };
+  }
+
+  /** New label code for a device nobody has claimed. A claimed one must be released first. */
+  async resetClaimCode(
+    id: string,
+    actorId: string,
+  ): Promise<{ claimCode: string }> {
+    const device = await this.devices.findOneBy({ id });
+    if (!device) {
+      throw new NotFoundException('Device not found');
+    }
+    if (device.orgId) {
+      throw new ConflictException(
+        'This device is claimed. Remove it from its organization first.',
+      );
+    }
+    const code = claimCode();
+    await this.devices.update(id, {
+      claimCodeHash: await hashSecret(code),
+      claimCodeEnc: encryptText(code),
+    });
+    this.logger.warn(
+      `AUDIT super_admin ${actorId} reset the claim code of ${device.hardwareId}`,
+    );
+    return { claimCode: code };
+  }
+
+  /** New device secret. The board must be flashed with it; the old one stops working. */
+  async rotateDeviceSecret(
+    id: string,
+    actorId: string,
+  ): Promise<{ hardwareId: string; deviceSecret: string }> {
+    const device = await this.devices.findOneBy({ id });
+    if (!device) {
+      throw new NotFoundException('Device not found');
+    }
+    const secret = randomToken(24);
+    const { affected } = await this.dataSource.getRepository(MqttUser).update(
+      { deviceId: id },
+      {
+        passwordHash: await hashSecret(secret),
+        passwordEnc: encryptText(secret),
+      },
+    );
+    if (!affected) {
+      throw new NotFoundException('Device has no MQTT account');
+    }
+    this.logger.warn(
+      `AUDIT super_admin ${actorId} rotated the secret of ${device.hardwareId}`,
+    );
+    return { hardwareId: device.hardwareId, deviceSecret: secret };
   }
 
   listOrganizations(): Promise<
