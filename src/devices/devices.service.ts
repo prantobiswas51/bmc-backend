@@ -471,8 +471,13 @@ export class DevicesService {
   }
 
   private isSyncing(device: Pick<Device, 'desiredState' | 'reportedState'>) {
+    // With the sides joined the right strip mirrors the left one, so its own settings are only
+    // remembered for later and can't be expected in the report.
+    const joined = device.desiredState.join === true;
     return Object.entries(device.desiredState).some(
-      ([key, value]) => !isDeepStrictEqual(device.reportedState[key], value),
+      ([key, value]) =>
+        !(joined && (key === 'rightColor' || key === 'rightBrightness')) &&
+        !isDeepStrictEqual(device.reportedState[key], value),
     );
   }
 
