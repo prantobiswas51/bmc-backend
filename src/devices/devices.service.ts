@@ -98,7 +98,7 @@ export class DevicesService {
         ...(filters.type && { typeKey: filters.type }),
       },
       relations: { location: true },
-      order: { name: 'ASC' },
+      order: { name: 'ASC', hardwareId: 'ASC' },
     });
     return devices.map((device) => this.view(device));
   }
